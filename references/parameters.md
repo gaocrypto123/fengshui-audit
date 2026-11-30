@@ -5,6 +5,7 @@
 阈值依据分四层（与 rule-chain.json 的 threshold_source_legend 一致）：
 
 - **national_standard**：直接引用已核验国标条文（evidence-registry 的 verified_design_bases，含条文号/页码/书籍 SHA-256 指纹）
+- **industry_consensus**（v1.4 新增）：现代行业共识资料登记值或对齐值（evidence-registry 的 industry_consensus 区块，IC 编号可回溯；不作为典籍原文引用）
 - **book_ergonomics_referenced**：项目自定值，已核验设计/人机依据中有相关参考值（如实标注差异）
 - **project_convention**：项目几何转译值/工程容差，无书籍或国标出处
 - **geometry_consistency / 实现参数**：几何或实现层面的判定参数，无独立依据
@@ -15,6 +16,10 @@
 |---|---|---|---|---|---|
 | `GAP_HEAD_WALL` | 0.05 | m | 床头贴墙判定间隙 | 经验值 | 待访谈 |
 | `GAP_STOVE_SINK` | 0.60 | m | 灶台-水槽最小间距 | 操作动线 | 待访谈 |
+| `GAP_STOVE_FRIDGE` | 0.60 | m | 灶台-冰箱最小间距（KIT-001 v1.4 扩展） | 对齐 GAP_STOVE_SINK；行业共识「冰箱属水」（IC-009） | 🟡 行业共识对齐 |
+| `GAP_STOVE_WALL` | 0.15 | m | 灶台背净空阈值（KIT-005，v1.4） | 对齐 GAP_SOFA_WALL 靠山惯例；行业共识「炉灶无靠」（IC-010） | 🟡 行业共识对齐 |
+| `GAP_DESK_WALL` | 0.15 | m | 书桌背净空阈值（STU-001，v1.4） | 对齐 GAP_SOFA_WALL；行业共识「书桌无靠」（IC-017） | 🟡 行业共识对齐 |
+| `DIST_DOOR_TABLE` | 2.50 | m | 门-餐桌有效距离（DIN-001，v1.4） | 项目转译值（行业共识无数值，IC-011 只讲"正对"）；对齐 DIST_DOOR_BED 同类判定 | 待访谈 |
 | `GAP_SOFA_WALL` | 0.15 | m | 沙发靠墙判定 | 经验值 | 待访谈 |
 | `ANGLE_DOOR_FAN` | 30 | ° | 门/镜"视线锥"半角 | 视域常识 | 待访谈 |
 | `ANGLE_ALIGNED` | 15 | ° | 近似共线判定角 | 经验值 | 待访谈 |
@@ -95,5 +100,6 @@
 python scripts/check.py --scene assets/demo_scene.json --format md
 ```
 
-`demo_scene.json` 埋了 9 处问题，正常情况下应命中 9 条。
+`demo_scene.json` 埋了 9 处问题，v1.4 前正常命中 9 条；v1.4 新增 FS-LIV-004 后
+demo 场景（入户门对角线恰为厨房）合法多命中 1 条，共 10 条。
 如果改参数后命中数大幅变化，说明阈值动过头了。

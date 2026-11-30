@@ -52,5 +52,12 @@
     "sha256": "259ef9e10c268e224ad139538f9130522627a671085532ec888e3504435fa8cf",
     "pages": 386,
     "text_pages": 1
+  },
+  {
+    "file": "居家住宅风水禁忌及化解方法.pdf",
+    "sha256": "d55c0b49f02f6bea81be9b9a631e92d6919cba4ae418607745090174e28f8524",
+    "pages": 61,
+    "text_pages": 61,
+    "note": "行业共识资料（铭创设计研发中心 2026-02，现代转述非典籍）；v1.4 起登记为 industry_consensus 层来源，见 evidence-registry.json"
   }
 ]

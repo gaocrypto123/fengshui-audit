@@ -14,7 +14,7 @@ description: 审查住宅户型与家具布局，基于二维结构化数据检�
 
 | 层 | 做什么 | 在哪 |
 |---|---|---|
-| **L1 判定** | 纯几何计算，21 条规则出违规清单，并按施工工序组织成交底卡。不做解释，不说人话 | `scripts/check.py` |
+| **L1 判定** | 纯几何计算，27 条规则出违规清单，并按施工工序组织成交底卡。不做解释，不说人话 | `scripts/check.py` |
 | **L2 知识** | 每条规则的依据、阈值来源、文献出处 | `references/rules.md`、`evidence.md`、`parameters.md` |
 | **文化参考层** | 鲁班尺核查（`scripts/lumanchi.py`）、地域五行（`scripts/region.py`）、命卦+四吉方（`scripts/minggua.py`）——均默认/按需关闭，只做文化陈述，不进违规 | 随 `--culture` 或独立 CLI 调用 |
 | **L3 表达** | 语气分级、长短版、语言红线 | `references/output-style.md` |
@@ -44,7 +44,7 @@ description: 审查住宅户型与家具布局，基于二维结构化数据检�
 python scripts/check.py --scene <你的场景.json>                # JSON 结果
 python scripts/check.py --scene <场景.json> --format md        # 人读的报告
 python scripts/check.py --scene <场景.json> --only FS-BED-001,FS-KIT-001   # 只跑指定规则
-python scripts/check.py --list                                 # 列出 21 条规则
+python scripts/check.py --list                                 # 列出 27 条规则
 ```
 
 先跑 `assets/demo_scene.json` 验证环境正常——它埋了 9 处问题，应命中 9 条。
@@ -113,11 +113,37 @@ python scripts/check.py --list                                 # 列出 21 条�
 
 边界不变：citation_status 为 unverified 时仍不得生成原书引文或精确页码；chain 里的主张候选出处只是逐页核对的方向，不是已核实证据。
 
+## v1.4 新增：行业共识层与分层化解方法库
+
+依据《居家住宅风水禁忌及化解方法》PDF（铭创设计研发中心 2026-02，61 页全量文字提取，
+SHA-256 指纹已登记）扩充——该书是行业内知名机构的系统性整理，登记为 evidence-registry
+**第四层证据 `industry_consensus`**（IC-001~IC-020）：性质介于已核验设计依据与典籍背景
+之间的**现代转述层**，可信赖其行业共识地位，但不得作为典籍原文引用、不进 claims 核验、
+不提升任何风水规则的 citation_status。引用时表述为「据行业共识资料（现代整理）」。
+
+**新增 6 条规则（21 → 27）**，全部为行业共识选题的几何转译：
+
+- `FS-LIV-003` 横梁压沙发、`FS-DIN-002` 横梁压餐桌：FS-BED-004 判定逻辑的对象扩展（投影类，不受比例影响）
+- `FS-DIN-001` 餐桌对门（直冲煞）：入户门/厨房门视线锥判定；茶几类 table 不误判
+- `FS-STU-001` 书桌背后有靠：与 FS-LIV-001 沙发靠山同构
+- `FS-KIT-005` 炉灶背后有靠：heading 反方向净空判定
+- `FS-LIV-004` 明财位受污：入户门对角线 ±45° 财位核心区与厨卫房间重叠（杂物状态几何不可判，由网站 3D 视图目视核对）
+- `FS-KIT-001` 扩展：冰箱计入水系，灶-冰箱间距与灶-水槽同阈值（IC-009）
+
+**分层化解方法库（REMEDIES）**：`check.py` 的 REMEDIES 表为每条命中的违规附加
+`remedies = {primary（根治）, fallback（缓解列表）, source（IC 编号）}`——用户挪不了
+承重门、做不了吊顶时的低成本 Plan B（过膝门帘常闭 / 高背床头板 / 磨砂玻璃 / 人造靠山
+矮柜……）。原 `suggestion` 字段保留向后兼容。测试固化：REMEDIES 键必须指向真实规则、
+IC 引用必须指向登记表真实条目（tests/test_check.py TestV14IndustryConsensus）。
+
+阈值来源标注随之扩为五层：national_standard / **industry_consensus**（v1.4 新增）/
+book_ergonomics_referenced / project_convention / geometry_consistency。
+
 ## 可选的第四层：文化参考（默认关闭）
 
 `scripts/minggua.py` 按**八宅派**约定，用出生年份算居住者命卦，再与宅向比对。
 
-**它不在 21 条判定里，也不该往里挤。** 结果只出现在输出的 `culture_reference` 字段：
+**它不在 27 条判定里，也不该往里挤。** 结果只出现在输出的 `culture_reference` 字段：
 不进入 `violations`、不计入 severity 统计、不生成任何改动建议。
 
 ```bash
@@ -126,8 +152,8 @@ python scripts/check.py --scene scene.json --culture
 
 启用条件：场景 `meta.owner` 里有 `birth_year` 和 `gender`；缺了就如实说缺什么。
 
-为什么单独拎出来——这 21 条每条都能用国标或人体工程学撑起第二条腿，命卦撑不起来。
-掺进判定层，被问"这不就是算命吗"的时候，前面 21 条的论证会被一起拖下水。
+为什么单独拎出来——这 27 条每条都能用国标、人体工程学或行业共识撑起第二条腿，命卦撑不起来。
+掺进判定层，被问"这不就是算命吗"的时候，前面 27 条的论证会被一起拖下水。
 分开摆，反而能主动说："我们区分了可验证的空间约束与不可验证的文化解释。"
 
 算法表、流派局限、5 黄寄宫处理见 `references/minggua.md`。

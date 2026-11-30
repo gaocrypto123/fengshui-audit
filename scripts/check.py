@@ -55,6 +55,11 @@ PARAMS = {
     # v1.2 新增（依据见 references/evidence.md E7/E8 与国标条目）
     "DIST_STOVE_TOILET": 2.00, # 灶台-卫生间门最小距离（FS-KIT-004）
     "DIST_TOILET_BED": 2.00,   # 卫生间门-床最小距离（FS-BED-007）
+    # v1.4 新增：行业共识驱动的规则（依据见 evidence-registry.industry_consensus）
+    "DIST_DOOR_TABLE": 2.50,   # 门-餐桌有效距离（FS-DIN-001；项目转译值，行业共识无数值，IC-011）
+    "GAP_DESK_WALL": 0.15,     # 书桌背净空阈值（FS-STU-001；对齐沙发靠山 GAP_SOFA_WALL，IC-017）
+    "GAP_STOVE_WALL": 0.15,    # 灶台背净空阈值（FS-KIT-005；IC-010 炉灶无靠）
+    "GAP_STOVE_FRIDGE": 0.60,  # 灶台-冰箱最小间距（FS-KIT-001 扩展；对齐 GAP_STOVE_SINK，IC-009 冰箱属水）
     # v1.3 新增：门通行净宽分级（依据 GB 55038-2025 4.1.14，已核验 DB-GB38-004）
     "DOOR_WIDTH_ENTRY": 0.90,   # 新建住宅户门通行净宽下限
     "DOOR_WIDTH_ROOM": 0.80,    # 卧室门通行净宽下限（未分类内门亦按此档保守判定）
@@ -255,7 +260,7 @@ class Scene:
         for d in self.doors:
             if d["is_entry"]:
                 return d
-        return self.doors[0] if self.doors else None
+        return None
 
     def has_entry_marked(self):
         return any(d["is_entry"] for d in self.doors)
@@ -495,6 +500,7 @@ def r_bed006(s):
         h = heading_vec(r.heading)
         out_n = (-h[1], h[0])  # 垂直于床长的方向
         ok, best_side = False, 0.0
+        measurements = []
         for side in (1, -1):
             n = mul(out_n, side)
             # 长边中点：床中心沿 n 偏移半个床宽
@@ -502,6 +508,7 @@ def r_bed006(s):
             gap = clearance_along(s, m, n, max_dist=PARAMS["CLEARANCE_SEARCH"],
                                   skip=(f["id"],))
             best_side = max(best_side, gap)
+            measurements.append({"a": list(m), "b": list(add(m, mul(n, gap))), "value": round(gap, 2), "unit": "m"})
             if gap >= PARAMS["CLEARANCE_BED_SIDE"]:
                 ok = True
                 break
@@ -512,6 +519,7 @@ def r_bed006(s):
                           "（人因参考：床边走道 ≥ 0.76 m）"
                           % (min(best_side, PARAMS["CLEARANCE_BED_SIDE"]),
                              PARAMS["CLEARANCE_BED_SIDE"]),
+                "measured": round(best_side, 2), "measurements": measurements,
             })
     return out or None
 
@@ -676,7 +684,7 @@ def r_gen003(s):
         right = clearance_along(s, p, mul(side, -1.0), max_dist=PARAMS["CLEARANCE_SEARCH"])
         width = left + right
         if worst is None or width < worst[0]:
-            worst = (width, d)
+            worst = (width, d, p, side, left, right)
     if worst and worst[0] < PARAMS["DIST_CORRIDOR_MIN"]:
         d = worst[1]
         return [{
@@ -685,6 +693,9 @@ def r_gen003(s):
                       "通往卧室/起居室 ≥ 1.00 m、通往厨卫 ≥ 0.90 m）"
                       % (d["name"], worst[0], PARAMS["DIST_CORRIDOR_MIN"]),
             "measured": round(worst[0], 2),
+            "measurements": [{"a": list(add(worst[2], mul(worst[3], -worst[5]))),
+                              "b": list(add(worst[2], mul(worst[3], worst[4]))),
+                              "value": round(worst[0], 2), "unit": "m"}],
         }]
     return None
 
@@ -768,7 +779,10 @@ def r_gen005(s):
 
 
 def r_kit001(s):
-    """水火不相冲：灶台与水槽间距 < GAP_STOVE_SINK。"""
+    """水火不相冲：灶台与水槽/冰箱间距 < GAP_STOVE_SINK / GAP_STOVE_FRIDGE。
+
+    v1.4 扩展：行业共识明确「水槽与冰箱属水」（IC-009），冰箱计入水系判定。
+    """
     out = []
     for st in s.of_type("stove"):
         for sk in s.of_type("sink"):
@@ -778,6 +792,15 @@ def r_kit001(s):
                     "objects": [st["id"], sk["id"]],
                     "detail": "灶台与水槽最小间距 %.2f m，低于 %.2f m"
                               % (dd, PARAMS["GAP_STOVE_SINK"]),
+                    "measured": round(dd, 2),
+                })
+        for fr in s.of_type("fridge"):
+            dd = st["rect"].dist_to_rect(fr["rect"])
+            if dd < PARAMS["GAP_STOVE_FRIDGE"]:
+                out.append({
+                    "objects": [st["id"], fr["id"]],
+                    "detail": "灶台与冰箱最小间距 %.2f m，低于 %.2f m（行业共识：冰箱亦属水，水火相冲）"
+                              % (dd, PARAMS["GAP_STOVE_FRIDGE"]),
                     "measured": round(dd, 2),
                 })
     return out or None
@@ -867,6 +890,206 @@ def r_liv002(s):
                 "objects": [f["id"], e["id"]],
                 "detail": "沙发主朝向正对入户门，夹角 %.1f°，距离 %.2f m" % (ang, dd),
                 "measured": round(dd, 2),
+            })
+    return out or None
+
+
+# ------------------------------------------------ v1.4 行业共识驱动的新规则
+# 依据 evidence-registry.json 的 industry_consensus 区块（铭创设计研发中心资料，
+# 23 条禁忌 + 分层化解方法）。判定几何均复用既有模式：梁带相交 / 视线锥 / 背向净空。
+
+def _beam_hits_rect(bm, rect):
+    """梁俯视投影带与矩形相交（含矩形完全在梁带内的情形）。"""
+    half = bm["width"] / 2.0
+    u = norm(sub(bm["b"], bm["a"]))
+    n = perp(u)
+    band = [add(bm["a"], mul(n, half)), add(bm["b"], mul(n, half)),
+            sub(bm["b"], mul(n, half)), sub(bm["a"], mul(n, half))]
+    edges = [(band[0], band[1]), (band[1], band[2]),
+             (band[2], band[3]), (band[3], band[0])]
+    hit = any(seg_intersect(p, q, x, y) for p, q in edges for x, y in rect.edges())
+    if not hit:
+        hit = all(abs(dot(sub(c, bm["a"]), n)) <= half for c in rect.corners())
+    return hit
+
+
+def _dining_tables(s):
+    """识别餐桌：type=dining_table，或 type=table 且名称/ID 含「餐」/dining。
+    type=table 但无餐字样（可能是茶几、边桌）不参与判定，避免假违规。
+    """
+    out = []
+    for f in s.furn:
+        if f["type"] == "dining_table":
+            out.append(f)
+            continue
+        if f["type"] != "table":
+            continue
+        nm = (f["name"] + " " + f["id"]).lower()
+        if "餐" in f["name"] or "dining" in nm:
+            out.append(f)
+    return out
+
+
+def _is_kitbath_room(rm):
+    """识别厨房/卫生间房间（名称/ID 关键词）。"""
+    nm = (rm.get("name", "") + " " + rm.get("id", "")).lower()
+    return any(k in nm for k in ("厨", "卫", "kitchen", "bath", "toilet", "wc"))
+
+
+def _rot(v, deg):
+    c, sn = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    return (v[0] * c - v[1] * sn, v[0] * sn + v[1] * c)
+
+
+def _beam_skip(s, rid, what):
+    if "beams" not in s.raw:
+        return ("SKIP", "场景未提供 beams 字段，横梁压%s（%s）未能判定" % (what, rid))
+    return None
+
+
+def r_liv003(s):
+    """横梁压沙发：梁投影带与沙发矩形相交（行业共识 IC-006，同 FS-BED-004 判定逻辑）。"""
+    sofas = s.of_type("sofa")
+    if not sofas:
+        return None
+    skip = _beam_skip(s, "FS-LIV-003", "沙发")
+    if skip:
+        return skip
+    if not s.beams:
+        return None
+    out = []
+    for bm in s.beams:
+        for f in sofas:
+            if _beam_hits_rect(bm, f["rect"]):
+                out.append({
+                    "objects": [f["id"], bm["id"]],
+                    "detail": "沙发的俯视投影与「%s」梁带重叠（梁宽 %.2f m）"
+                              % (bm.get("name") or bm["id"], bm["width"]),
+                })
+    return out or None
+
+
+def r_liv004(s):
+    """明财位受污：入户门对角线角落被厨房/卫生间房间占据（行业共识 IC-007）。
+
+    几何近似：从入户门中心沿开门法线 ±45° 方向走到障碍，取端点附近 0.5 m
+    为财位核心点；核心点落在厨/卫房间内或距其边界 ≤ 0.5 m 判违规。
+    行业共识原文还包含「堆放杂物」——场景无法表达杂物状态，仅判定房间占据部分；
+    杂物状态由网站 3D 视图目视核对。
+    """
+    ent = s.entry()
+    if ent is None:
+        return ("SKIP", "入户门未标注，明财位（FS-LIV-004）无法定位")
+    kits = [rm for rm in s.rooms if _is_kitbath_room(rm)]
+    if not kits:
+        return None  # 无厨/卫房间数据，无从判定受污
+    out = []
+    for deg in (45, -45):
+        direction = _rot(ent["normal"], deg)
+        p0 = add(ent["center"], mul(ent["normal"], 0.3))  # 跨过门所在墙
+        dd = clearance_along(s, p0, direction, max_dist=4.0, skip=())
+        fp = add(p0, mul(direction, max(dd - 0.3, 0.0)))  # 财位核心点
+        for rm in kits:
+            inside = rm["rect"].contains(fp)
+            near = min(point_seg_dist(fp, p, q) for p, q in rm["rect"].edges()) <= 0.5
+            if inside or near:
+                out.append({
+                    "objects": [rm["id"]],
+                    "detail": "入户门对角线方位（%s侧偏 45°）的明财位核心区与「%s」重叠"
+                              % ("左" if deg > 0 else "右", rm.get("name") or rm["id"]),
+                })
+                break
+    return out or None
+
+
+def r_din001(s):
+    """餐桌对门（直冲煞）：入户门/厨房门视线锥罩住餐桌，距离 < DIST_DOOR_TABLE（IC-011）。"""
+    tables = _dining_tables(s)
+    if not tables:
+        return None
+    out = []
+    for f in tables:
+        r = f["rect"]
+        for d in s.doors:
+            if not (d["is_entry"] or _is_kitchen_door(d)):
+                continue  # 行业共识原文：餐桌正对大门或厨房门
+            dd = min(point_seg_dist(d["center"], p, q) for p, q in r.edges())
+            if dd >= PARAMS["DIST_DOOR_TABLE"]:
+                continue
+            if not cone_hits_rect(d["center"], heading_of(d["normal"]),
+                                  PARAMS["ANGLE_DOOR_FAN"], r, PARAMS["DIST_DOOR_TABLE"]):
+                continue
+            if not s.los(d["center"], r.c):
+                continue
+            out.append({
+                "objects": [f["id"], d["id"]],
+                "detail": "「%s」视线锥内正对餐桌，距离 %.2f m（阈值 %.2f m），用餐区受门口气流直冲"
+                          % (d["name"], dd, PARAMS["DIST_DOOR_TABLE"]),
+                "measured": round(dd, 2),
+            })
+    return out or None
+
+
+def r_din002(s):
+    """横梁压餐桌：梁投影带与餐桌矩形相交（行业共识 IC-012）。"""
+    tables = _dining_tables(s)
+    if not tables:
+        return None
+    skip = _beam_skip(s, "FS-DIN-002", "餐桌")
+    if skip:
+        return skip
+    if not s.beams:
+        return None
+    out = []
+    for bm in s.beams:
+        for f in tables:
+            if _beam_hits_rect(bm, f["rect"]):
+                out.append({
+                    "objects": [f["id"], bm["id"]],
+                    "detail": "餐桌的俯视投影与「%s」梁带重叠（梁宽 %.2f m）"
+                              % (bm.get("name") or bm["id"], bm["width"]),
+                })
+    return out or None
+
+
+def r_stu001(s):
+    """书桌背后有靠：书桌背边沿法线方向净空 ≤ GAP_DESK_WALL（行业共识 IC-017）。
+
+    desk 的 heading 语义：坐的人面朝方向（与 sofa 一致），背边为 heading 反方向。
+    """
+    out = []
+    for f in s.of_type("desk"):
+        r = f["rect"]
+        back = r.back_mid()
+        n = mul(heading_vec(r.heading), -1.0)
+        gap = clearance_along(s, back, n, max_dist=1.2, skip=(f["id"],))
+        if gap > PARAMS["GAP_DESK_WALL"]:
+            out.append({
+                "objects": [f["id"]],
+                "detail": "书桌背面净空 %.2f m，超过靠山阈值 %.2f m"
+                          % (gap, PARAMS["GAP_DESK_WALL"]),
+                "measured": round(gap, 2),
+            })
+    return out or None
+
+
+def r_kit005(s):
+    """炉灶背后有靠：灶台操作面反方向净空 ≤ GAP_STOVE_WALL（行业共识 IC-010 炉灶无靠）。
+
+    stove 的 heading 语义：操作面朝向（人站的位置一侧），灶背为 heading 反方向。
+    """
+    out = []
+    for f in s.of_type("stove"):
+        r = f["rect"]
+        back = r.back_mid()
+        n = mul(heading_vec(r.heading), -1.0)
+        gap = clearance_along(s, back, n, max_dist=1.2, skip=(f["id"],))
+        if gap > PARAMS["GAP_STOVE_WALL"]:
+            out.append({
+                "objects": [f["id"]],
+                "detail": "灶台背面净空 %.2f m，超过靠山阈值 %.2f m（行业共识：炉灶背后宜实墙依靠，忌背空/背窗）"
+                          % (gap, PARAMS["GAP_STOVE_WALL"]),
+                "measured": round(gap, 2),
             })
     return out or None
 
@@ -989,7 +1212,79 @@ RULES = [
     ("FS-BED-007", "卫生间门冲床", "bedroom", "high", r_bed007,
      "卫生间常闭门、加强排风，或调整床位/加隔断避开开门视线。",
      "卫生间门正对卧床。传统认为秽气之门冲床为忌；环境角度，卫生间湿气与异味直接影响卧区舒适与卫生。"),
+    ("FS-LIV-003", "横梁压沙发", "living", "medium", r_liv003,
+     "沙发移出梁投影带；无法避开时吊顶弱化或梁下挂葫芦等摆件。",
+     "沙发位于横梁投影带内。行业共识「横梁压顶」为忌：物理压迫结构带来心理紧张，对应净高局促与压迫感（IC-006）。"),
+    ("FS-LIV-004", "明财位受污", "living", "medium", r_liv004,
+     "明财位（入户门对角线区域）移出厨卫功能或设隔断遮挡；保持整洁明亮通风。",
+     "入户门对角线明财位核心区被厨房/卫生间房间占据。行业共识「财位受污」为忌（IC-007）；杂物状态需在 3D 视图目视核对。"),
+    ("FS-DIN-001", "餐桌对门", "dining", "medium", r_din001,
+     "餐桌调整为侧对或背对门；无法移动时在餐桌与门之间设矮柜/屏风/酒柜隔断。",
+     "餐桌正对入户门或厨房门。行业共识「直冲煞」为忌：用餐受门口气流直冲与人员走动干扰（IC-011）。"),
+    ("FS-DIN-002", "横梁压餐桌", "dining", "medium", r_din002,
+     "餐桌移出梁投影带；无法避开时餐厅吊顶隐藏横梁，或梁正下方挂大吊灯转移视觉焦点。",
+     "餐桌位于横梁投影带内。行业共识「横梁压桌」为忌：用餐者心理压迫感，对应净高局促（IC-012）。"),
+    ("FS-STU-001", "书桌背后有靠", "study", "medium", r_stu001,
+     "书桌移至背靠实墙；无法移动时背后摆高大书架并放满书籍作「人造靠山」。",
+     "书桌背后无依靠。行业共识「书桌无靠」为忌：注意力不集中、思路受干扰（IC-017）；与沙发/床的靠山原则同理。"),
+    ("FS-KIT-005", "炉灶背后有靠", "kitchen", "medium", r_kit005,
+     "炉灶移至背靠实墙位置；背窗时安装磨砂玻璃/百叶窗/贴窗花减少通透感。",
+     "炉灶背后无依靠。行业共识「炉灶无靠」为忌：背后为空或正对窗户，象征财库不稳（IC-010）；操作安全角度背空易受身后干扰。"),
 ]
+
+# ---------------------------------------------------------------- 分层化解方法库（v1.4）
+# 依据 industry_consensus（铭创设计研发中心资料）：每条禁忌给「根治 + 缓解」两级方案。
+# primary 会做对象名模板填充（同 suggestion）；fallback 为静态文本。
+# source 指回 evidence-registry.json 的 industry_consensus.entries 条目。
+# 未列出的规则（如 FS-GEN-005 国标规则）没有行业共识化解方案，不附加 remedies 字段。
+
+REMEDIES = {
+    "FS-ENT-001": ("改造卫生间门向，使其不与大门正对（根治）",
+                   ["玄关柜/屏风/隐藏式镜柜作隔断，形成视觉与气流缓冲",
+                    "卫生间门口悬挂过膝门帘且平时保持拉上（成本最低）"], "IC-001"),
+    "FS-ENT-002": ("厨房与玄关之间设置隔断，将厨房空间独立出来（根治）",
+                   ["玻璃推拉门/吧台/半墙隔断",
+                    "厨房门口或玄关处摆放高大绿植（发财树、绿萝）遮挡"], "IC-002"),
+    "FS-ENT-003": ("大门与阳台/窗户之间设置屏风或玄关柜，让气回旋（根治）",
+                   ["阳台/窗边摆放一排高大绿植形成屏障",
+                    "阳台窗户安装厚重窗帘，平时拉上作软性隔断"], "IC-004"),
+    "FS-GEN-002": ("将镜子调整到不正对大门的位置（根治）",
+                   ["镜子装在玄关侧面墙壁或嵌入玄关柜侧面",
+                    "隐藏式镜柜：镜子装柜门内侧，使用时再打开"], "IC-003"),
+    "FS-GEN-003": ("拓宽主通道净宽至 ≥ 0.90 m（根治，与 GB 55038-2025 4.1.13 一致）",
+                   ["大型家具（沙发、电视柜）沿墙布置，中央区域保持开阔",
+                    "移除通道上的大型绿植、边几等障碍物"], "IC-008"),
+    "FS-LIV-001": ("移动沙发至背靠实墙（根治）",
+                   ["沙发背后设矮柜、书架或屏风作「人造靠山」"], "IC-005"),
+    "FS-LIV-003": ("沙发移出梁投影带（根治）",
+                   ["整体/局部吊顶将横梁隐藏在天花板内",
+                    "横梁下方两侧悬挂风水葫芦、五帝钱等摆件（心理层面化解）"], "IC-006"),
+    "FS-LIV-004": ("明财位移出厨卫功能或以隔断重新界定区域（根治）",
+                   ["保持财位干净、整洁、通风、明亮，避免堆放杂物或重物",
+                    "摆放发财树、聚宝盆等招财摆件增强聚集感"], "IC-007"),
+    "FS-DIN-001": ("餐桌调整为侧对或背对门，从动线上根治",
+                   ["餐桌与门之间设矮柜、屏风或酒柜隔断，兼具遮挡与收纳"], "IC-011"),
+    "FS-DIN-002": ("餐桌移出梁投影带（根治）",
+                   ["餐厅吊顶将横梁隐藏",
+                    "横梁正下方悬挂造型独特、体积较大的吊灯，转移视觉焦点"], "IC-012"),
+    "FS-BED-001": ("将床移动到床头紧靠实墙的位置（唯一正确且不可妥协）",
+                   ["选用高背厚实的床头板",
+                    "床头摆放高大绿植，构建心理与视觉屏障"], "IC-013"),
+    "FS-BED-003": ("镜子移装到卧室侧面墙壁（根治）",
+                   ["利用衣柜门或化妆台柜门内侧安装镜子，平时关闭"], "IC-014"),
+    "FS-BED-004": ("调整床位避开横梁正下方（根治）",
+                   ["卧室吊顶设计将横梁完全隐藏，顶面保持平整"], "IC-015"),
+    "FS-BED-007": ("床位调整为侧对或背对卫生间门（根治）",
+                   ["卫生间门口悬挂过膝门帘且常闭",
+                    "卫生间常开排气扇通风，放置绿萝、虎尾兰吸湿净化"], "IC-016"),
+    "FS-KIT-001": ("炉灶与水槽设为 L 型/U 型布局，操作台作缓冲（根治）",
+                   ["炉灶与水槽之间摆放一盆绿植，以「木」调和水火"], "IC-009"),
+    "FS-KIT-005": ("炉灶移至背靠实墙位置（根治）",
+                   ["背窗时安装磨砂玻璃、百叶窗或贴窗花，减少通透感"], "IC-010"),
+    "FS-STU-001": ("书桌移至背靠实墙的位置（根治）",
+                   ["背后摆放高大书架并放满书籍，作「人造靠山」"], "IC-017"),
+}
+
 
 # ---------------------------------------------------------------- 交底卡
 # 把规则映射到装修工序阶段，输出按「可指认、可施工、可验收」组织的交底卡。
@@ -1008,6 +1303,12 @@ RULE_STAGE = {
     "FS-GEN-003": "acceptance", "FS-GEN-004": "acceptance",
     "FS-GEN-005": "masonry",   # 换门/改门洞属泥木阶段
     "FS-LIV-001": "acceptance", "FS-LIV-002": "acceptance",
+    "FS-LIV-003": "masonry",   # 梁下吊顶属泥木阶段
+    "FS-LIV-004": "pre_work",  # 财位功能移位属动工前决策
+    "FS-DIN-001": "acceptance",  # 移餐桌/加隔断柜属软装
+    "FS-DIN-002": "masonry",   # 餐厅吊顶属泥木阶段
+    "FS-STU-001": "acceptance",
+    "FS-KIT-005": "plumbing",  # 灶位调整属水电阶段
 }
 
 # 每条规则的验收标准（竣工/复检时怎么确认改到位）
@@ -1033,6 +1334,12 @@ RULE_ACCEPT = {
     "FS-BED-007": "卫生间门视线锥内不可见卧床，或常闭+排风/隔断改造完成",
     "FS-LIV-001": "沙发背面净空 ≤ 0.15 m，或靠山柜体安装到位",
     "FS-LIV-002": "沙发主朝向与沙发→门连线夹角 ≥ 15°",
+    "FS-LIV-003": "沙发矩形与梁投影带无重叠，或吊顶完成并遮蔽梁带",
+    "FS-LIV-004": "明财位核心区（门对角线 45° 端点）不再位于厨卫房间内，或隔断遮挡到位且财位整洁明亮",
+    "FS-DIN-001": "开门视角下餐桌不在 ±30° 视线锥内，或门中心距餐桌 ≥ 2.50 m，或隔断柜安装到位",
+    "FS-DIN-002": "餐桌矩形与梁投影带无重叠，或吊顶完成并遮蔽梁带",
+    "FS-STU-001": "书桌背面净空 ≤ 0.15 m，或背后书架「人造靠山」安装到位（书架高度 ≥ 1.8 m 且放满书籍）",
+    "FS-KIT-005": "灶台背面净空 ≤ 0.15 m（实墙或磨砂玻璃遮挡到位）",
 }
 
 STAGE_TITLES = [
@@ -1175,11 +1482,8 @@ def run_data(data, only=None, include_low=True, culture=False):
     s = Scene(data)
     violations, passed, skipped, warnings = [], [], [], []
 
-    # 隐式假设显式化：入口门退化要提醒，不能静默
-    if s.doors and not s.has_entry_marked():
-        warnings.append(
-            "场景未标注 is_entry，已默认以第一扇门「%s」作为入户门参与判定。"
-            % s.doors[0]["name"])
+    if not s.has_entry_marked():
+        warnings.append("场景未确认入户门 is_entry，相关规则待确认，不默认选择第一扇门。")
 
     selected = [r for r in RULES if (only is None or r[0] in only) and (include_low or r[3] != "low")]
     dependencies = {
@@ -1192,8 +1496,34 @@ def run_data(data, only=None, include_low=True, culture=False):
         "FS-GEN-005": ("doors",),
         "FS-KIT-001": ("furniture",),
         "FS-LIV-001": ("walls", "furniture"),
+        "FS-LIV-003": ("beams", "furniture"),
+        "FS-LIV-004": ("doors", "rooms"),
+        "FS-DIN-001": ("doors", "furniture"),
+        "FS-DIN-002": ("beams", "furniture"),
+        "FS-STU-001": ("walls", "furniture"),
+        "FS-KIT-005": ("walls", "furniture"),
     }
     for rid, name, cat, sev, fn, suggestion, vtext in selected:
+        # All current rules except beam/furniture projection (scale invariant)
+        # use metric distances, search radii or clearance tolerances.
+        # Estimated coordinates cannot establish those thresholds.
+        meta = data.get("meta", {})
+        scale = meta.get("scale", {})
+        scale_status = scale.get("status") if isinstance(scale, dict) else None
+        if rid not in ("FS-BED-004", "FS-LIV-003", "FS-DIN-002") and (
+                meta.get("scale_estimated") is True or
+                scale_status in ("estimated", "relative", "unknown", "pending")):
+            skipped.append({"rule_id": rid, "name": name,
+                            "reason": "实际比例未确认，无法核对米制距离或净宽阈值；请先标定并复核图纸尺寸"})
+            continue
+        if rid in {"FS-ENT-001", "FS-ENT-002", "FS-ENT-003", "FS-GEN-002", "FS-LIV-002", "FS-LIV-004"} and not s.has_entry_marked():
+            skipped.append({"rule_id": rid, "name": name,
+                            "reason": "入户门未确认，请在户型图标注实际入户门后复检"})
+            continue
+        if meta.get("door_directions_confirmed") is False and "doors" in dependencies.get(rid, ("walls", "doors", "furniture")):
+            skipped.append({"rule_id": rid, "name": name,
+                            "reason": "识图草稿的门开向及门类别未校对，不能据此判断门冲、通行或门宽类别"})
+            continue
         missing = [key for key in dependencies.get(rid, ("walls", "doors", "furniture")) if key not in data]
         if missing:
             skipped.append({"rule_id": rid, "name": name, "reason": "缺少字段：" + ", ".join(missing)})
@@ -1215,7 +1545,7 @@ def run_data(data, only=None, include_low=True, culture=False):
         for res_i in items:
             objs = res_i.get("objects", [])
             label = [_label_of(s, o) or o for o in objs]
-            violations.append({
+            item = {
                 "rule_id": rid,
                 "name": name,
                 "category": cat,
@@ -1226,7 +1556,18 @@ def run_data(data, only=None, include_low=True, culture=False):
                 "suggestion": _fill(suggestion, label),
                 "detail": res_i.get("detail", ""),
                 "measured": res_i.get("measured"),
-            })
+                "measurements": res_i.get("measurements", []),
+            }
+            rem = REMEDIES.get(rid)
+            if rem:
+                # 分层化解：primary 根治（可模板填充），fallback 缓解（静态文本）。
+                # source 指回 evidence-registry 的 industry_consensus 条目。
+                item["remedies"] = {
+                    "primary": _fill(rem[0], label),
+                    "fallback": list(rem[1]),
+                    "source": "industry_consensus:%s" % rem[2],
+                }
+            violations.append(item)
 
     violations.sort(key=lambda v: (SEVERITY_ORDER.get(v["severity"], 9), v["rule_id"]))
     counts = {"high": 0, "medium": 0, "low": 0}
@@ -1245,7 +1586,7 @@ def run_data(data, only=None, include_low=True, culture=False):
 
     result = {
         "scene": data.get("meta", {}).get("name", "未命名户型"),
-        "rule_version": "v1.3",
+        "rule_version": "v1.4",
         "rule_count": len(selected),
         "summary": {
             "violations": len(violations),
@@ -1288,6 +1629,10 @@ def to_md(r):
         L.append("")
         L.append("- **现状**：%s" % (v["detail"] or v["violation_text"]))
         L.append("- **建议**：%s" % v["suggestion"])
+        rem = v.get("remedies")
+        if rem:
+            L.append("- **根治方案**：%s" % rem["primary"])
+            L.append("- **缓解方案**（无法移动时的替代）：%s" % "；".join(rem["fallback"]))
         L.append("")
     if r["skipped"]:
         L.append("## 未能判定")

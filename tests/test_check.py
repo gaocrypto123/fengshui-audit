@@ -60,19 +60,23 @@ class TestDemoRegression(unittest.TestCase):
         self.demo = check.run(str(ASSETS / "demo_scene.json"))
         self.fixed = check.run(str(ASSETS / "demo_scene_fixed.json"))
 
-    def test_demo_hits_9(self):
-        self.assertEqual(self.demo["summary"]["violations"], 9)
+    def test_demo_hits_10(self):
+        # v1.4 新增 FS-LIV-004 明财位受污（demo 对角线恰为厨房），9 → 10
+        self.assertEqual(self.demo["summary"]["violations"], 10)
         self.assertEqual(self.demo["summary"]["skipped"], 0)
 
-    def test_fixed_hits_1_and_is_ent001(self):
-        self.assertEqual(self.fixed["summary"]["violations"], 1)
+    def test_fixed_hits_3_and_is_ent001_first(self):
+        # v1.4 新增 FS-KIT-005 灶无靠 / FS-LIV-004 财位受污，fixed 1 → 3
+        self.assertEqual(self.fixed["summary"]["violations"], 3)
         self.assertEqual(self.fixed["violations"][0]["rule_id"], "FS-ENT-001")
+        self.assertEqual(sorted(v["rule_id"] for v in self.fixed["violations"]),
+                         ["FS-ENT-001", "FS-KIT-005", "FS-LIV-004"])
 
     def test_all_rules_accounted(self):
         s = self.demo["summary"]
         total = s["violations"] + s["passed"] + s["skipped"]
-        self.assertEqual(total, len(check.RULES))  # v1.3 起为 21 条
-        self.assertEqual(len(check.RULES), 21)
+        self.assertEqual(total, len(check.RULES))  # v1.4 起为 27 条
+        self.assertEqual(len(check.RULES), 27)
 
 
 class TestV11Fixes(unittest.TestCase):
@@ -225,7 +229,7 @@ class TestV12CultureModules(unittest.TestCase):
         cards = r["handover_cards"]
         self.assertEqual(len(cards), 4)
         all_items = [it["rule_id"] for c in cards for it in c["items"]]
-        self.assertEqual(len(all_items), 9)  # 每条违规恰好进一张卡
+        self.assertEqual(len(all_items), 10)  # 每条违规恰好进一张卡（v1.4 起含财位受污）
         for c in cards:
             for it in c["items"]:
                 self.assertIn("accept", it)
@@ -292,6 +296,171 @@ class TestV13DoorWidth(unittest.TestCase):
         d = json.loads((ASSETS / "demo_scene.json").read_text(encoding="utf-8"))
         r = run_scene(d)
         self.assertTrue(any(p["rule_id"] == "FS-GEN-005" for p in r["passed_rules"]))
+
+
+class TestV14IndustryConsensus(unittest.TestCase):
+    """v1.4 新增：行业共识层 5 条新规则、KIT-001 冰箱扩展、分层化解方法库。
+
+    依据：居家住宅风水禁忌及化解方法.pdf（铭创设计研发中心，SHA-256 已登记，
+    evidence-registry.json v4 的 industry_consensus 区块，IC-001~IC-020）。
+    """
+
+    def _base_scene(self, **kw):
+        d = {
+            "meta": {"name": "t"},
+            "walls": [{"id": "W1", "a": [0, 0], "b": [10, 0], "is_window": False}],
+            "doors": [],
+            "furniture": [],
+        }
+        for k, v in kw.items():
+            d[k] = v
+        return d
+
+    # ---------------- FS-LIV-003 横梁压沙发 ----------------
+    def test_beam_over_sofa_hits(self):
+        d = self._base_scene(
+            beams=[{"id": "B1", "name": "客厅横梁", "a": [1, 3], "b": [9, 3], "width": 0.3}],
+            furniture=[{"id": "SF", "name": "沙发", "type": "sofa",
+                        "rect": {"cx": 5.0, "cy": 3.0, "len": 2.2, "wid": 0.9, "heading": 0},
+                        "height": 0.8}])
+        r = run_scene(d)
+        self.assertTrue(any(v["rule_id"] == "FS-LIV-003" for v in r["violations"]))
+
+    def test_sofa_off_beam_passes(self):
+        d = self._base_scene(
+            beams=[{"id": "B1", "name": "客厅横梁", "a": [1, 3], "b": [9, 3], "width": 0.3}],
+            furniture=[{"id": "SF", "name": "沙发", "type": "sofa",
+                        "rect": {"cx": 5.0, "cy": 5.5, "len": 2.2, "wid": 0.9, "heading": 0},
+                        "height": 0.8}])
+        r = run_scene(d)
+        self.assertFalse(any(v["rule_id"] == "FS-LIV-003" for v in r["violations"]))
+
+    # ---------------- FS-DIN-002 横梁压餐桌（含比例不变性） ----------------
+    def test_beam_over_dining_table_hits_and_scale_invariant(self):
+        d = self._base_scene(
+            beams=[{"id": "B1", "name": "餐厅横梁", "a": [1, 3], "b": [9, 3], "width": 0.3}],
+            furniture=[{"id": "DT", "name": "餐桌", "type": "dining_table",
+                        "rect": {"cx": 5.0, "cy": 3.0, "len": 1.4, "wid": 0.9, "heading": 0},
+                        "height": 0.75}])
+        r = run_scene(d)
+        self.assertTrue(any(v["rule_id"] == "FS-DIN-002" for v in r["violations"]))
+        d["meta"]["scale_estimated"] = True  # 投影类判定不受比例影响
+        r2 = run_scene(d)
+        self.assertTrue(any(v["rule_id"] == "FS-DIN-002" for v in r2["violations"]))
+        self.assertFalse(any(k["rule_id"] == "FS-DIN-002" for k in r2["skipped"]))
+
+    # ---------------- FS-DIN-001 餐桌对门 ----------------
+    def test_entry_door_facing_dining_table_hits(self):
+        d = self._base_scene(
+            doors=[{"id": "D-ent", "name": "入户门", "center": [2.0, 0.0],
+                    "normal": [0.0, 1.0], "width": 0.9, "is_entry": True}],
+            furniture=[{"id": "DT", "name": "餐桌", "type": "dining_table",
+                        "rect": {"cx": 2.0, "cy": 1.8, "len": 1.4, "wid": 0.9, "heading": 0},
+                        "height": 0.75}])
+        r = run_scene(d)
+        self.assertTrue(any(v["rule_id"] == "FS-DIN-001" for v in r["violations"]))
+
+    def test_bedroom_door_not_counted_for_dining_table(self):
+        """行业共识原文只提大门/厨房门直冲餐桌；卧室门不算。"""
+        d = self._base_scene(
+            doors=[{"id": "D-bed", "name": "卧室门", "center": [2.0, 0.0],
+                    "normal": [0.0, 1.0], "width": 0.8}],
+            furniture=[{"id": "DT", "name": "餐桌", "type": "dining_table",
+                        "rect": {"cx": 2.0, "cy": 1.8, "len": 1.4, "wid": 0.9, "heading": 0},
+                        "height": 0.75}])
+        r = run_scene(d)
+        self.assertFalse(any(v["rule_id"] == "FS-DIN-001" for v in r["violations"]))
+
+    def test_plain_table_without_dining_keyword_ignored(self):
+        """type=table 但无「餐」字样（如茶几）不参与餐桌判定，避免假违规。"""
+        d = self._base_scene(
+            doors=[{"id": "D-ent", "name": "入户门", "center": [2.0, 0.0],
+                    "normal": [0.0, 1.0], "width": 0.9, "is_entry": True}],
+            furniture=[{"id": "TB", "name": "边桌", "type": "table",
+                        "rect": {"cx": 2.0, "cy": 1.8, "len": 1.0, "wid": 0.5, "heading": 0},
+                        "height": 0.5}])
+        r = run_scene(d)
+        self.assertFalse(any(v["rule_id"] in ("FS-DIN-001", "FS-DIN-002") for v in r["violations"]))
+
+    # ---------------- FS-STU-001 书桌背后有靠 ----------------
+    def test_desk_backed_by_wall_passes(self):
+        d = self._base_scene(
+            walls=[{"id": "W1", "a": [0, 0], "b": [10, 0], "is_window": False},
+                   {"id": "W2", "a": [4, 0], "b": [4, 10], "is_window": False}],
+            furniture=[{"id": "DK", "name": "书桌", "type": "desk",
+                        "rect": {"cx": 4.7, "cy": 3.0, "len": 1.2, "wid": 0.6, "heading": 0},
+                        "height": 0.75}])
+        r = run_scene(d)
+        self.assertFalse(any(v["rule_id"] == "FS-STU-001" for v in r["violations"]))
+
+    def test_desk_floating_back_hits(self):
+        d = self._base_scene(
+            furniture=[{"id": "DK", "name": "书桌", "type": "desk",
+                        "rect": {"cx": 5.0, "cy": 3.0, "len": 1.2, "wid": 0.6, "heading": 0},
+                        "height": 0.75}])
+        r = run_scene(d)
+        self.assertTrue(any(v["rule_id"] == "FS-STU-001" for v in r["violations"]))
+
+    # ---------------- FS-KIT-005 炉灶背后有靠 ----------------
+    def test_stove_floating_back_hits(self):
+        d = self._base_scene(
+            furniture=[{"id": "ST", "name": "灶台", "type": "stove",
+                        "rect": {"cx": 5.0, "cy": 3.0, "len": 0.8, "wid": 0.6, "heading": 0},
+                        "height": 0.8}])
+        r = run_scene(d)
+        self.assertTrue(any(v["rule_id"] == "FS-KIT-005" for v in r["violations"]))
+
+    # ---------------- KIT-001 冰箱计入水系 ----------------
+    def test_fridge_near_stove_hits_kit001(self):
+        d = self._base_scene(
+            furniture=[
+                {"id": "ST", "name": "灶台", "type": "stove",
+                 "rect": {"cx": 2.0, "cy": 1.0, "len": 0.8, "wid": 0.6, "heading": 0},
+                 "height": 0.8},
+                {"id": "FR", "name": "冰箱", "type": "fridge",
+                 "rect": {"cx": 3.0, "cy": 1.0, "len": 0.7, "wid": 0.7, "heading": 0},
+                 "height": 1.8},
+            ])
+        r = run_scene(d)
+        hit = [v for v in r["violations"] if v["rule_id"] == "FS-KIT-001"]
+        self.assertTrue(hit)
+        self.assertIn("FR", hit[0]["objects"])
+
+    # ---------------- FS-LIV-004 明财位受污 ----------------
+    def test_no_entry_marked_liv004_skipped(self):
+        d = self._base_scene(
+            doors=[{"id": "D-x", "name": "室内门", "center": [2.0, 0.0],
+                    "normal": [0.0, 1.0], "width": 0.8}],
+            rooms=[{"id": "R-kit", "name": "厨房",
+                    "rect": {"cx": 7.0, "cy": 4.0, "len": 3.0, "wid": 3.0, "heading": 0}}])
+        r = run_scene(d)
+        self.assertTrue(any(k["rule_id"] == "FS-LIV-004" for k in r["skipped"]))
+        self.assertFalse(any(v["rule_id"] == "FS-LIV-004" for v in r["violations"]))
+
+    # ---------------- 分层化解方法库（REMEDIES） ----------------
+    def test_remedies_structure_and_reference_integrity(self):
+        """REMEDIES 表：键必须是真实规则；IC 引用必须指向登记表真实条目。"""
+        rule_ids = {r[0] for r in check.RULES}
+        reg = json.loads((ROOT / "references" / "evidence-registry.json").read_text(encoding="utf-8"))
+        ic_ids = {e["id"] for e in reg["industry_consensus"]["entries"]}
+        for rid, (primary, fallback, src) in check.REMEDIES.items():
+            self.assertIn(rid, rule_ids, "REMEDIES 引用了不存在的规则 %s" % rid)
+            self.assertTrue(primary, "%s 缺根治方案" % rid)
+            self.assertIsInstance(fallback, list)
+            self.assertTrue(fallback, "%s 缺缓解方案" % rid)
+            self.assertIn(src, ic_ids, "%s 的 %s 未登记于 industry_consensus" % (rid, src))
+
+    def test_violations_carry_remedies(self):
+        """命中 REMEDIES 的违规必须带 primary/fallback/source，供网站两级展示。"""
+        r = check.run(str(ASSETS / "demo_scene.json"))
+        self.assertTrue(r["violations"])
+        for v in r["violations"]:
+            if v["rule_id"] in check.REMEDIES:
+                rem = v.get("remedies") or {}
+                self.assertIn("primary", rem)
+                self.assertIn("fallback", rem)
+                self.assertIn("source", rem)
+                self.assertTrue(rem["primary"])
 
 
 if __name__ == "__main__":

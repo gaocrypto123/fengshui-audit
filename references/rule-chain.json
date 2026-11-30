@@ -1,13 +1,14 @@
 {
-  "version": 2,
-  "scope_note": "覆盖核心规则：床头/门床关系/厨房关系 8 条，以及通道/门宽类 3 条（FS-GEN-003、FS-GEN-005、FS-BED-006，v2 起纳入，阈值为国标或已核验设计依据）；其余规则的证据链尚未建立，reasoning.attach_chains 不会为其附加 chain 字段。",
+  "version": 3,
+  "scope_note": "覆盖三类规则：床头/门床关系/厨房关系核心 8 条；通道/门宽类 3 条（FS-GEN-003、FS-GEN-005、FS-BED-006，阈值为国标或已核验设计依据）；行业共识类 6 条 + KIT-001 冰箱扩展（v3 起纳入，依据为 industry_consensus 层 IC-001~IC-020）。其余规则的证据链尚未建立，reasoning.attach_chains 不会为其附加 chain 字段。",
   "threshold_source_legend": {
     "national_standard": "阈值直接引用已核验国标条文（evidence-registry.verified_design_bases，含条文号/页码/书籍 SHA-256 指纹链）。仅声明数值出处，不改变该规则风水主张的 citation_status。",
+    "industry_consensus": "现代行业共识登记值或对齐值（evidence-registry.industry_consensus，IC 编号可回溯，v1.4 新增）。可信于行业共识地位，但不作为典籍原文引用、不进 claims 核验、不提升 citation_status。",
     "book_ergonomics_referenced": "项目自定阈值，但已核验的设计/人机依据中有相关参考值；note 中如实标注参考值与差异，不声称阈值源自书籍。",
     "project_convention": "项目几何转译值或工程容差，无书籍或国标出处。",
     "geometry_consistency": "几何一致性检查，无独立数值阈值。"
   },
-  "boundary_note": "thresholds 按上述四类标注来源：国标类阈值可追溯到已核验的条文级证据；但任何阈值来源都不等于对应风水主张已被典籍验证——主张是否成立仍以 evidence-registry.json 中 claims 的核对状态为准（国标依据不提升风水规则的 citation_status，隔离红线见 tests/test_reasoning.py）。",
+  "boundary_note": "thresholds 按上述五类标注来源：国标类阈值可追溯到已核验的条文级证据；但任何阈值来源都不等于对应风水主张已被典籍验证——主张是否成立仍以 evidence-registry.json 中 claims 的核对状态为准（国标/行业共识依据不提升风水规则的 citation_status，隔离红线见 tests/test_reasoning.py）。",
   "suggestion_basis": "suggestion/recheck 由项目根据几何判定生成，属于工程调整建议，不是书籍处方。",
   "rules": {
     "FS-BED-001": {
@@ -83,9 +84,10 @@
         "notes": "需要 type=stove 与 type=sink 家具各至少一件；墙体缺失不影响本条判定。"
       },
       "thresholds": [
-        {"key": "GAP_STOVE_SINK", "value": 0.6, "source": "project_convention", "note": "灶-槽最小间距 0.60 m，为项目转译的操作安全与动线交叉考量，不是书籍给出的数值。"}
+        {"key": "GAP_STOVE_SINK", "value": 0.6, "source": "project_convention", "note": "灶-槽最小间距 0.60 m，为项目转译的操作安全与动线交叉考量，不是书籍给出的数值。"},
+        {"key": "GAP_STOVE_FRIDGE", "value": 0.6, "source": "industry_consensus", "reference_id": "IC-009", "note": "v1.4 扩展：冰箱计入水系（行业共识「水槽与冰箱属水」，IC-009），间距阈值对齐 GAP_STOVE_SINK。行业共识为现代转述层，非典籍原文。"}
       ],
-      "recheck": "灶台与水槽最小间距复测 ≥ 0.60 m",
+      "recheck": "灶台与水槽/冰箱最小间距复测 ≥ 0.60 m",
       "limits": ["间距阈值与书籍主张是两回事：书中是否支持「水火不相冲」待核对，0.60 m 是项目选定的工程值。"]
     },
     "FS-KIT-002": {
@@ -183,6 +185,96 @@
       ],
       "recheck": "床两侧至少一侧净空 ≥ 0.60 m（参考双档：最低 0.45 m / 舒适 0.914 m）",
       "limits": ["阈值不等于书籍原文数值，只是项目在两份已核验参考值之间选定的自定值；设计依据主张（DB-ZH-002/003）支持「床侧需通道」，但不验证任何风水主张。"]
+    },
+    "FS-LIV-003": {
+      "claim": "沙发不宜位于横梁正下方（横梁压顶的空间关系主张）。",
+      "claim_ids": [],
+      "candidate_sources": ["居家住宅风水禁忌及化解方法.pdf"],
+      "source_status": "industry_consensus",
+      "applicability": {
+        "required_fields": ["beams", "furniture"],
+        "notes": "需要 beams 数据与 type=sofa 家具；beams 字段缺失记 skipped。投影类判定不受比例影响。"
+      },
+      "thresholds": [
+        {"key": null, "value": null, "source": "geometry_consistency", "reference_id": "IC-006", "note": "梁俯视投影带与沙发矩形相交即命中，用梁自身宽度，无独立数值阈值。行业共识「横梁压顶」为忌（IC-006，现代转述层）。"}
+      ],
+      "recheck": "沙发俯视投影与任一梁带不相交，或吊顶隐藏完成",
+      "limits": ["判定逻辑与 FS-BED-004 同构（对象扩展）；依据为行业共识层，不作为典籍原文引用。"]
+    },
+    "FS-LIV-004": {
+      "claim": "入户门对角线明财位不宜被厨房/卫生间占据（财位受污主张）。",
+      "claim_ids": [],
+      "candidate_sources": ["居家住宅风水禁忌及化解方法.pdf"],
+      "source_status": "industry_consensus",
+      "applicability": {
+        "required_fields": ["doors", "rooms"],
+        "notes": "需要入户门标注与 rooms 数据（厨/卫房间识别）；入户门未标注或无厨卫房间数据时记 skipped。"
+      },
+      "thresholds": [
+        {"key": null, "value": 0.5, "source": "industry_consensus", "reference_id": "IC-007", "note": "对角线偏角 ±45° 与财位核心区半径 0.5 m 为项目几何近似（行业共识只讲对角线财位概念，IC-007）；杂物状态几何不可判，由网站 3D 视图目视核对。"}
+      ],
+      "recheck": "明财位核心区不再与厨/卫房间重叠，或隔断重新界定完成且保持整洁明亮",
+      "limits": ["明财位本身是现代家居风水行业通行概念，非典籍原文术语；几何近似只判房间占据部分。"]
+    },
+    "FS-DIN-001": {
+      "claim": "餐桌不宜正对入户门或厨房门（直冲煞主张）。",
+      "claim_ids": [],
+      "candidate_sources": ["居家住宅风水禁忌及化解方法.pdf"],
+      "source_status": "industry_consensus",
+      "applicability": {
+        "required_fields": ["doors", "furniture"],
+        "notes": "需要 type=dining_table（或 table 含餐字样）与入户门/厨房门；行业共识原文只提大门与厨房门，其他内门不计入。"
+      },
+      "thresholds": [
+        {"key": "DIST_DOOR_TABLE", "value": 2.5, "source": "project_convention", "reference_id": "IC-011", "note": "2.50 m 为项目转译值（行业共识 IC-011 只讲「正对」，无数值）；对齐 DIST_DOOR_BED 同类视线锥判定。"}
+      ],
+      "recheck": "入户门/厨房门视线锥内不正对餐桌，或隔断遮挡完成",
+      "limits": ["数值为项目自定；茶几类 table（无餐字样）不参与判定，避免假违规。"]
+    },
+    "FS-DIN-002": {
+      "claim": "餐桌不宜位于横梁正下方（横梁压桌主张）。",
+      "claim_ids": [],
+      "candidate_sources": ["居家住宅风水禁忌及化解方法.pdf"],
+      "source_status": "industry_consensus",
+      "applicability": {
+        "required_fields": ["beams", "furniture"],
+        "notes": "需要 beams 数据与餐桌识别（同 FS-DIN-001）；投影类判定不受比例影响。"
+      },
+      "thresholds": [
+        {"key": null, "value": null, "source": "geometry_consistency", "reference_id": "IC-012", "note": "梁俯视投影带与餐桌矩形相交即命中，用梁自身宽度，无独立数值阈值。行业共识「横梁压桌」为忌（IC-012，现代转述层）。"}
+      ],
+      "recheck": "餐桌俯视投影与任一梁带不相交，或餐厅吊顶隐藏完成",
+      "limits": ["判定逻辑与 FS-BED-004/LIV-003 同构（对象扩展）；依据为行业共识层。"]
+    },
+    "FS-STU-001": {
+      "claim": "书桌背后宜有依靠（坐者背后非悬空主张）。",
+      "claim_ids": [],
+      "candidate_sources": ["居家住宅风水禁忌及化解方法.pdf"],
+      "source_status": "industry_consensus",
+      "applicability": {
+        "required_fields": ["walls", "furniture"],
+        "notes": "需要 type=desk 家具与墙体/高柜数据；desk 的 heading 为坐者面朝方向，背边为 heading 反方向。"
+      },
+      "thresholds": [
+        {"key": "GAP_DESK_WALL", "value": 0.15, "source": "industry_consensus", "reference_id": "IC-017", "note": "0.15 m 对齐沙发靠山惯例 GAP_SOFA_WALL；行业共识「书桌无靠」为忌（IC-017，现代转述层），与沙发/床的靠山原则同理。"}
+      ],
+      "recheck": "书桌背面净空 ≤ 0.15 m，或高大书架「人造靠山」到位",
+      "limits": ["与 FS-LIV-001 沙发靠山同构；依据为行业共识层，不作为典籍原文引用。"]
+    },
+    "FS-KIT-005": {
+      "claim": "炉灶背后宜有依靠（灶背非悬空/背窗主张）。",
+      "claim_ids": [],
+      "candidate_sources": ["居家住宅风水禁忌及化解方法.pdf"],
+      "source_status": "industry_consensus",
+      "applicability": {
+        "required_fields": ["walls", "furniture"],
+        "notes": "需要 type=stove 家具与墙体/高柜数据；stove 的 heading 为操作面朝向，灶背为 heading 反方向。"
+      },
+      "thresholds": [
+        {"key": "GAP_STOVE_WALL", "value": 0.15, "source": "industry_consensus", "reference_id": "IC-010", "note": "0.15 m 对齐靠山惯例；行业共识「炉灶无靠」为忌（IC-010，现代转述层）：背后为空或正对窗户。操作安全角度背空易受身后干扰。"}
+      ],
+      "recheck": "灶台背面净空 ≤ 0.15 m（实墙），或背窗磨砂玻璃/百叶窗遮挡完成",
+      "limits": ["与 FS-LIV-001 靠山模式同构；依据为行业共识层。"]
     }
   }
 }
