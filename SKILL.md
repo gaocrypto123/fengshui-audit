@@ -1,6 +1,10 @@
 ---
 name: fengshui-audit
-description: 审查住宅户型与家具布局，基于二维结构化数据检查床、门、窗、灶台、沙发等空间关系，输出确定性的调整建议。适用于户型审查、家具摆放与风水文化参考；个人命卦仅在用户明确要求时启用。
+description: 户型与家具布局的「风水+国标」双重检测规则引擎。输入二维俯视场景 JSON（墙/门/梁/家具矩形/房间），27 条确定性几何规则查出床头不靠墙、门冲床、横梁压顶、灶贴水槽、门宽低于国标下限等问题，输出分级违规清单、根治+缓解两级建议与证据链，支持调整后复检对比与多方案全量评测。当用户说「帮我检查这个户型」「这样摆床/沙发/灶台风水有问题吗」「门对着门怎么化解」或提供 .json 场景文件、提及风水检测/布局审查时使用。不适用：吉凶断言、八字合婚、择日；命卦仅作默认关闭的文化参考模块。
+compatibility: 纯 Python 标准库实现，零第三方依赖，无网络需求；Python 3.8+。
+metadata:
+  version: 1.4.0
+  author: DualYun（Immerse·Home）
 ---
 
 # 风水审查
@@ -47,12 +51,12 @@ python scripts/check.py --scene <场景.json> --only FS-BED-001,FS-KIT-001   # �
 python scripts/check.py --list                                 # 列出 27 条规则
 ```
 
-先跑 `assets/demo_scene.json` 验证环境正常——它埋了 9 处问题，应命中 9 条。
-跑出来不是 9 条，说明脚本被改过或数据格式对不上。
+先跑 `assets/demo_scene.json` 验证环境正常——它埋了 10 处问题，应命中 10 条
+（v1.4 规则集，回归锁）。跑出来不是 10 条，说明脚本被改过或数据格式对不上。
 
-`assets/demo_scene_fixed.json` 是同一套户型的"调整后"版本，应只剩 1 条
-（入户门对卫生间门，这是建筑门位问题，家具层面改不掉）。两个文件对比着跑，
-就是「提示 → 调整 → 复检」的完整闭环，演示和自测都用这一对。
+`assets/demo_scene_fixed.json` 是同一套户型的"调整后"版本，应剩 3 条
+（入户门对卫生间门 = 建筑门位问题；灶无靠、财位受污 = 家具/房间层面遗留）。
+两个文件对比着跑，就是「提示 → 调整 → 复检」的完整闭环，演示和自测都用这一对。
 
 ### 3. 读结果
 
@@ -75,6 +79,36 @@ python scripts/check.py --list                                 # 列出 27 条�
 用户问"凭什么"时再去 `references/evidence.md` 查出处的**核对状态**——
 标 ⚠️ 的只能说"该书有载"，不能报页码；标 🔶 的必须说明是二手转引。
 
+## 典型对话示例
+
+**例 1 · 用户给了场景 JSON**
+> "帮我检查一下这个户型有什么问题"
+
+拿到 JSON → 对照 `references/scene-schema.md` 校验字段完整 → 跑
+`python scripts/check.py --scene scene.json --format md` → 向用户交代
+violations（按严重度）+ passed + skipped，并明说"N 项因缺 X 数据未检查"。
+
+**例 2 · 用户只有户型图**
+> "这是我家户型图，帮我看看风水"
+
+先读图提取墙/门/家具坐标写成 schema JSON（80 m² 约 40 行）→ 列出图中
+无法确认的尺寸（比例、门宽、梁位）向用户逐项确认 → 再跑判定。**不得跳过
+落 JSON 直接凭感觉说**——结论必须可复现。
+
+**例 3 · 用户改完布局要求复检**
+> "我把床挪走了，你再看看"
+
+跑 `scripts/reasoning.py` 的 `compare_results(baseline, current)`——先确认
+手上有调整前的基线输出（没有就先跑当前版当新基线），汇报
+resolved / remaining / new 三组，不打"全部通过"的包票，new 违规要主动报。
+
+**例 4 · 用户要在两个摆法之间选**
+> "床靠东墙还是靠北墙好？"
+
+用 `scripts/evaluate.py` 对两个方案**全量复检**（完整 27 条规则，不是只跑
+相关规则），按复检违规数排序汇报；用户偏好只用于在都可行的方案间选择，
+不豁免复检。
+
 ## 三条不能破的线
 
 **不做吉凶断言。** 不说「大凶」「破财」「影响运势」。规则库的 `violation_text`
@@ -84,60 +118,17 @@ python scripts/check.py --list                                 # 列出 27 条�
 
 **跳过不等于通过。** 见上。
 
-## v1.2 新增
+## 当前版本能力（v1.4）
 
-- **规则 18 → 20**：FS-KIT-004（灶台邻近卫生间门）、FS-BED-007（卫生间门冲床），均属水电阶段硬约束。
-- **交底卡**：输出新增 `handover_cards`，按动工前/水电/泥木/竣工四阶段组织，每条带验收标准。
-- **鲁班尺模块**：门光尺八格 + 吉四字（财义官本），依据 E8 p.109（✅）；逐格星名释义 🔶 待核。
-- **地域模块**：省份/大区 → 方位五行 → 色彩/意象提示（只到色彩层，实体化建议一律降级）；依据 E7 p.134（✅）+ p.115（⚠️），推演段标 🔶。**不做地域排名、不做迁居建议、不实施财位类内容（两书核对 0 命中）。**
-- **命卦四吉方**：查 E7 p.96 大游年表（✅），只做方位陈述，不生成布局建议。
+27 条规则 = 风水典籍/行业共识的几何转译 + 国标强制条文（已核验到页码）。
+每条违规附**根治 + 缓解两级建议**（`remedies`：挪不动承重件时的低成本 Plan B）
+与机器可读证据链（`chain`：主张出处 / 阈值五层来源 / 复检标准）。
+支持复检对比（`compare_results`）与多方案全量评测（`scripts/evaluate.py`）。
+阈值来源五层标注：national_standard / industry_consensus / book_ergonomics_referenced /
+project_convention / geometry_consistency。
+隔离红线：国标与行业共识只声明阈值出处，不提升风水主张的验证状态（citation_status）。
 
-## v1.3 新增：证据链、复检与阈值国标化（首批核心规则）
-
-针对床头、门床关系、厨房关系 8 条核心规则 + 通道/门宽类 3 条，把「原页 → 主张 → 阈值 → 判定 → 建议 → 复检」链路落到机器可读数据：
-
-- `references/rule-chain.json`：每条登记主张文本、候选出处（candidate_unverified）、阈值来源（四层标注：national_standard / book_ergonomics_referenced / project_convention / geometry_consistency，见 threshold_source_legend）、适用条件与复检验收标准。
-- `reasoning.attach_chains(result)`：给 violations / passed_rules / skipped 中的核心规则项附加 `chain` 字段（含 citation_status）。判定结果本身不变。
-- `reasoning.compare_results(baseline, current)`：复检对比，输出 resolved / remaining / new 与 skipped 变化；同规则对象组合变化保守计为「一解决一新增」，不假装知道是修好了。网站端为 `POST /api/recheck`。
-- `references/classic-disagreements.json` + `reasoning.conflicts_for(rule_id)`：经典流派分歧按登记表**并列呈现**（如床位吉方的八宅与玄空两派说法），每方标注出处状态（secondary_unverified = 二手通行说法未核原书），不裁决、不调和出新规则。conflict_detection 状态为 `registry_based_listing`——按登记表呈现已实现，**自动发现登记表之外的新冲突仍未实现**。
-- `scripts/evaluate.py` + `POST /api/evaluate-options`：候选布局方案**全量复检**——每个方案在完整规则集上重跑，输出复检违规数、与基线对比的 resolved/remaining/new，按复检结果排序；用户需求（needs）原样透传、只用于在可行方案之间选择，不豁免复检。
-
-**阈值来源升级（v1.3 后期）**：能对上国标的阈值从 project_convention 升为 national_standard 并携带条文级证据引用（reference_id → evidence-registry 已核验条目，含条文号/页码/书籍 SHA-256 指纹）：
-
-- 新增 **FS-GEN-005 门通行净宽分级**（规则 20 → 21，claim_type=regulatory）：户门 ≥0.90 / 卧室门 ≥0.80 / 厨卫门 ≥0.70，直接采用 GB 55038-2025 4.1.14（已核验 DB-GB38-004）。门必须显式声明 width，任一门缺失整条记 skipped。
-- FS-GEN-003 主通道净宽 0.90：来源升级为 GB 55038-2025 4.1.13（DB-GB38-003），档位取舍如实标注（项目取最低档，复检按实际用途档）。
-- FS-BED-006 床侧通道 0.60：项目自定值，标注已核参考值（解剖书 MIN.450 / 人机 914，双档报告）。
-- FS-KIT-002 灶-门距离 0.90：与 GB 50096 5.3.5 设备净距**数值巧合但语义不同**，已显式标注不得冒充引用。
-- 隔离红线不变：国标依据只声明阈值出处，**不提升风水主张的 citation_status**；
-  regulatory 规则不挂风水主张（claims 无对应条目），测试固化见 tests/test_reasoning.py ThresholdSourceTests。
-
-边界不变：citation_status 为 unverified 时仍不得生成原书引文或精确页码；chain 里的主张候选出处只是逐页核对的方向，不是已核实证据。
-
-## v1.4 新增：行业共识层与分层化解方法库
-
-依据《居家住宅风水禁忌及化解方法》PDF（铭创设计研发中心 2026-02，61 页全量文字提取，
-SHA-256 指纹已登记）扩充——该书是行业内知名机构的系统性整理，登记为 evidence-registry
-**第四层证据 `industry_consensus`**（IC-001~IC-020）：性质介于已核验设计依据与典籍背景
-之间的**现代转述层**，可信赖其行业共识地位，但不得作为典籍原文引用、不进 claims 核验、
-不提升任何风水规则的 citation_status。引用时表述为「据行业共识资料（现代整理）」。
-
-**新增 6 条规则（21 → 27）**，全部为行业共识选题的几何转译：
-
-- `FS-LIV-003` 横梁压沙发、`FS-DIN-002` 横梁压餐桌：FS-BED-004 判定逻辑的对象扩展（投影类，不受比例影响）
-- `FS-DIN-001` 餐桌对门（直冲煞）：入户门/厨房门视线锥判定；茶几类 table 不误判
-- `FS-STU-001` 书桌背后有靠：与 FS-LIV-001 沙发靠山同构
-- `FS-KIT-005` 炉灶背后有靠：heading 反方向净空判定
-- `FS-LIV-004` 明财位受污：入户门对角线 ±45° 财位核心区与厨卫房间重叠（杂物状态几何不可判，由网站 3D 视图目视核对）
-- `FS-KIT-001` 扩展：冰箱计入水系，灶-冰箱间距与灶-水槽同阈值（IC-009）
-
-**分层化解方法库（REMEDIES）**：`check.py` 的 REMEDIES 表为每条命中的违规附加
-`remedies = {primary（根治）, fallback（缓解列表）, source（IC 编号）}`——用户挪不了
-承重门、做不了吊顶时的低成本 Plan B（过膝门帘常闭 / 高背床头板 / 磨砂玻璃 / 人造靠山
-矮柜……）。原 `suggestion` 字段保留向后兼容。测试固化：REMEDIES 键必须指向真实规则、
-IC 引用必须指向登记表真实条目（tests/test_check.py TestV14IndustryConsensus）。
-
-阈值来源标注随之扩为五层：national_standard / **industry_consensus**（v1.4 新增）/
-book_ergonomics_referenced / project_convention / geometry_consistency。
+版本演进与各轮细节见 `references/changelog.md`。
 
 ## 可选的第四层：文化参考（默认关闭）
 
@@ -173,8 +164,9 @@ python scripts/check.py --scene scene.json --culture
 | `scripts/lumanchi.py` | 用户报门窗/家具尺寸要查鲁班尺吉凶（`python scripts/lumanchi.py 810 880`）|
 | `scripts/region.py` | 用户提供省份/大区要地域文化参考（输出仅色彩/意象层）|
 | `references/rule-chain.json` | 需要向用户解释核心规则的依据链、阈值来源或复检标准时 |
-| `assets/demo_scene.json` | 自检 / 演示：埋了 9 处问题，应命中 9 条 |
-| `assets/demo_scene_fixed.json` | 闭环演示：把 demo 的问题逐项改掉后的结果，应只剩 1 条 |
+| `references/changelog.md` | 用户问「这个 skill 更新了什么」或排查历史行为差异时 |
+| `assets/demo_scene.json` | 自检 / 演示：埋了 10 处问题，应命中 10 条（v1.4 回归锁） |
+| `assets/demo_scene_fixed.json` | 闭环演示：把 demo 的问题逐项改掉后的结果，应剩 3 条 |
 
 ## 已知局限
 
@@ -192,6 +184,19 @@ python scripts/check.py --scene scene.json --culture
    所以它被放在判定层之外，且默认关闭。
 
 局限说清楚，比假装完备更可信——尤其这是要拿去答辩的东西。
+
+## 常见错误排查
+
+| 症状 | 原因 | 解决 |
+|---|---|---|
+| 跑 demo 命中数 ≠ 10（fixed ≠ 3） | 规则集/数据被改动，或版本混用 | 对照 v1.4 回归锁：demo=10、fixed=3；不符先 `git diff scripts/check.py` |
+| 大量规则 skipped（约 24/27） | `meta.scale_estimated=true` 或 `scale.status` 非 confirmed——比例未标定 | 先标定图纸比例再判定；仅 3 条投影类规则（梁压）不受影响 |
+| FS-GEN-005 整条 SKIP，提示门未声明 width | `doors` 缺 `width` 字段（缺省兜底 0.9 不算声明值） | 每扇门显式加 `width`；只量洞口也要写，复检再实测净宽 |
+| 入户门识别不对 | 未标 `is_entry: true`，退化为 `doors[0]` | 显式标记入户门，输出 warnings 里也有提示 |
+| L 形沙发/转角柜不参与判定 | 只支持矩形家具 | 拆成多个矩形分别登记 |
+| 复检时报"无基线" | 复检需要调整前的完整输出 JSON | 调整前先保存一次 run 输出作为 baseline |
+| `run_data` 抛 ValueError | 场景不合 schema（缺墙/门/必填字段） | 对照 `references/scene-schema.md` 修字段；错误信息会指明缺什么 |
+| 输出全是 skipped 且"没报问题" | 缺梁数据/家具数据，"跳过 ≠ 通过" | 必须向用户明说未检查项，见工作流第 3 步 |
 
 ## 网站集成
 
