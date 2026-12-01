@@ -48,7 +48,7 @@ class EvaluateTests(unittest.TestCase):
         cls.scene = json.loads((ROOT / "assets" / "demo_scene.json").read_text(encoding="utf-8"))
 
     def test_options_full_recheck_and_sorting_key(self):
-        """每个方案都全量复检；排序严格按（复检违规数, 新增数）升序。"""
+        """每个方案都全量复检；排序严格按（high, medium, low, 违规数, 新增数）升序（N12 严重度优先）。"""
         bed = [f for f in self.scene["furniture"] if f["id"] == "BED-M"][0]
         moved = dict(bed["rect"], cx=bed["rect"]["cx"] + 1.5, cy=bed["rect"]["cy"] + 1.5)
         out = evaluate_options(self.scene, [
@@ -60,7 +60,10 @@ class EvaluateTests(unittest.TestCase):
             self.assertTrue(o["feasible"])
             self.assertIn("recheck", o)
             self.assertIn("diff", o)
-        keys = [(o["recheck"]["violations"], o["diff"]["new"]) for o in out["options"]]
+        keys = [(o["recheck"]["by_severity"].get("high", 0),
+                 o["recheck"]["by_severity"].get("medium", 0),
+                 o["recheck"]["by_severity"].get("low", 0),
+                 o["recheck"]["violations"], o["diff"]["new"]) for o in out["options"]]
         self.assertEqual(keys, sorted(keys))
         self.assertEqual(out["ranking"], [o["id"] for o in out["options"]])
         self.assertIn("全量复检", out["policy"]["recheck"])

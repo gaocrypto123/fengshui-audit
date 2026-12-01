@@ -38,9 +38,10 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(evidence_for("FS-BED-001", reg)["allow_generated_quote"])
 
 class ThresholdSourceTests(unittest.TestCase):
-    """v1.3：阈值来源分四层标注（national_standard / book_ergonomics_referenced /
-    project_convention / geometry_consistency）。凡声称国标或书证来源的阈值，
-    必须指向 evidence-registry 中真实存在且已核验的条目——防止无证据的来源标注。"""
+    """v1.4 起阈值来源分五层标注（national_standard / industry_consensus /
+    book_ergonomics_referenced / project_convention / geometry_consistency）。
+    凡声称国标或书证来源的阈值，必须指向 evidence-registry 中真实存在且已核验
+    的条目——防止无证据的来源标注。"""
 
     @classmethod
     def setUpClass(cls):

@@ -1,7 +1,7 @@
 """候选布局方案的全量复检与排序。
 
 章程（reasoning.conflict_policy.layout_tradeoff）：
-- 候选方案必须全量复检——每个方案都在完整 20 条规则上重跑，不做局部估算；
+- 候选方案必须全量复检——每个方案都在完整 27 条规则上重跑，不做局部估算；
 - 用户需求只参与可行方案排序——需求不豁免复检，也不影响"可行"的判定。
 
 每个方案的输出：
@@ -9,8 +9,11 @@
 - diff: 与基线（原始场景）对比的 resolved / remaining / new
 - feasible: 复检成功跑完即可行；场景非法或复检失败则不可行，如实报错
 
-排序规则：先按"复检后违规总数"升序，再按"新增问题数"升序；needs 原样透传，
-由调用方在可行方案中自行参考，不参与 feasible 判定。
+排序规则（v1.4.1 起，N12）：**严重度优先**——先按 high 数升序、再 medium、再 low，
+然后才是违规总数与新增问题数。旧口径只按 (总数, 新增) 排序，会让"多数低危 +
+少数高危"的方案压过"高危少"的方案；新口径保证法规/安全类 high 风险不被纯
+文化类低危问题稀释。needs 原样透传，由调用方在可行方案中自行参考，不参与
+feasible 判定。
 """
 import copy
 import sys
@@ -49,7 +52,7 @@ def evaluate_options(scene, options):
     base_result = check.run_data(scene)
     out = {"options": [], "policy": {
         "recheck": "每个方案在完整规则集上全量复检，不做局部估算",
-        "ranking": "按复检后违规总数升序，再按新增问题数升序；needs 原样透传，不参与可行性判定",
+        "ranking": "按严重度优先：high 升序 → medium 升序 → low 升序 → 违规总数升序 → 新增问题数升序；needs 原样透传，不参与可行性判定",
         "user_needs": "需求仅用于在可行方案之间选择，不能豁免复检",
     }}
     for opt in options:
@@ -86,7 +89,15 @@ def evaluate_options(scene, options):
         out["options"].append(entry)
     feasible = [o for o in out["options"] if o.get("feasible")]
     infeasible = [o for o in out["options"] if not o.get("feasible")]
-    feasible.sort(key=lambda o: (o["recheck"]["violations"], o["diff"]["new"]))
+
+    def _rank_key(o):
+        # N12 严重度优先：high → medium → low → 总数 → 新增。
+        # 纯文化/低危问题再多，也不应压过高危（法规/安全类）风险。
+        sev = o["recheck"]["by_severity"]
+        return (sev.get("high", 0), sev.get("medium", 0), sev.get("low", 0),
+                o["recheck"]["violations"], o["diff"]["new"])
+
+    feasible.sort(key=_rank_key)
     out["options"] = feasible + infeasible
     out["ranking"] = [o["id"] for o in feasible]
     out["infeasible_ids"] = [o["id"] for o in infeasible]

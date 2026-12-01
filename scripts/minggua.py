@@ -54,6 +54,8 @@ LIMITS = [
     "年份分界：传统以立春为界，本实现用 2 月 3 日作近似，未接节气数据，边界日可能偏差。",
     "5 黄寄宫：命卦得 5 者，传统男寄坤(2)、女寄艮(8)，此处按此处理。",
     "结论性质：宅命是否相配属文化观念，无国标或人体工程学对应，不作为设计依据。",
+    "宅向口径：以入户门内法线推算坐向（向 = 内法线 + 180°），属「以门代宅」近似；公寓实际朝向、单元入口与户门方向可能不一致，须人工确认。",
+    "北向未校准：场景坐标系的「北」为图纸标注方向，未与地理北校准，坐标轴偏差会使坐向归卦随之偏移。",
 ]
 
 
@@ -164,8 +166,11 @@ def check_owner(owner, scene):
         out["reason"] = "场景缺少入户门数据，无法确定宅向。"
         return out
 
-    facing = bearing_name(math_deg(e["normal"]))
-    sitting = bearing_name((math_deg(e["normal"]) + 180.0) % 360.0)
+    # 坐向口径（N1 修正）：scene-schema.md 规定门的 normal 指向室内（内法线），
+    # 而八宅的「向」（facing）是门朝室外的方向 = 内法线 + 180°；「坐」（sitting）
+    # 与内法线同向。旧实现直接把内法线当「向」，导致坐向整体颠倒 180°。
+    facing = bearing_name((math_deg(e["normal"]) + 180.0) % 360.0)
+    sitting = bearing_name(math_deg(e["normal"]))
     hgua = SIT_TO_GUA.get(sitting)
     if not hgua:
         out["reason"] = "宅向无法归入八宅体系（坐%s）。" % sitting
